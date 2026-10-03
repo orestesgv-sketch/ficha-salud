@@ -617,6 +617,42 @@
                     </fieldset>
                 </div>
 
+                <!-- Cláusula Informativa de Protección de Datos (RGPD UE 2016/679 y LOPDGDD 3/2018) -->
+                <div class="p-4 sm:p-5 bg-indigo-50/50 border border-indigo-200 rounded-xl space-y-3">
+                    <div class="flex items-center gap-2 border-b border-indigo-200 pb-2">
+                        <svg class="w-5 h-5 text-indigo-700 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+                        </svg>
+                        <h4 class="text-xs sm:text-sm font-bold text-indigo-950 uppercase tracking-wide">
+                            Información sobre Protección de Datos de Salud de Menores (RGPD / LOPDGDD)
+                        </h4>
+                    </div>
+
+                    <div class="text-xs text-slate-700 space-y-2">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-white p-3 rounded-lg border border-indigo-100">
+                            <div><strong class="text-indigo-900">Responsable del Tratamiento:</strong> Centro Educativo / Consejería de Educación.</div>
+                            <div><strong class="text-indigo-900">Finalidad:</strong> Atención médica, primeros auxilios del alumno/a y emergencias en el ámbito escolar.</div>
+                            <div><strong class="text-indigo-900">Legitimación:</strong> Cumplimiento de misión de interés público educativo y consentimiento explícito (Art. 6.1.e y 9.2.a RGPD).</div>
+                            <div><strong class="text-indigo-900">Destinatarios:</strong> Equipo directivo, docentes del alumno/a y servicios médicos de emergencia (112).</div>
+                            <div><strong class="text-indigo-900">Conservación:</strong> Durante la escolarización en el centro o plazo legal de archivo educativo.</div>
+                            <div><strong class="text-indigo-900">Derechos:</strong> Acceso, rectificación, supresión y limitación dirigiéndose a la secretaría del centro.</div>
+                        </div>
+                        <p class="text-[11px] text-slate-500 leading-relaxed">
+                            Los datos sanitarios y alergias solicitados son tratados con medidas de seguridad de nivel alto para garantizar su confidencialidad absoluta e integridad conforme al Esquema Nacional de Seguridad (ENS).
+                        </p>
+                    </div>
+
+                    <div class="pt-2 border-t border-indigo-100">
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="checkbox" id="rgpd_consent" name="rgpd_consent" required
+                                class="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500">
+                            <span class="text-xs font-semibold text-slate-800 leading-snug">
+                                He leído y acepto la información de Protección de Datos y <span class="text-indigo-700 underline">consiento expresamente</span> el tratamiento de los datos de salud y médicos de mi hijo/a para las finalidades escolares y sanitarias expuestas. *
+                            </span>
+                        </label>
+                    </div>
+                </div>
+
                 <!-- Firmas Digitales de los Progenitores / Tutores -->
                 <div class="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-200 pb-2">
@@ -1083,7 +1119,65 @@
             const app = firebase.initializeApp(firebaseConfig);
             const auth = firebase.auth();
             const db = firebase.firestore();
-            firebase.firestore.setLogLevel('debug');
+            // --- Funciones de Seguridad y Protección de Datos (RGPD & OWASP) ---
+            function escapeHTML(str) {
+                if (str === null || str === undefined) return '';
+                return String(str)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#039;');
+            }
+
+            function sanitizeExcelValue(val) {
+                if (typeof val === 'string' && val.length > 0) {
+                    const firstChar = val.charAt(0);
+                    if (firstChar === '=' || firstChar === '+' || firstChar === '-' || firstChar === '@' || firstChar === '\t' || firstChar === '\r') {
+                        return "'" + val;
+                    }
+                }
+                return val;
+            }
+
+            async function computeIntegrityHash(dataObj) {
+                try {
+                    const canonical = {
+                        student: dataObj.student_name || '',
+                        birth: dataObj.birth_date || '',
+                        group: dataObj.group || '',
+                        auth: dataObj.authorization || '',
+                        allergies: dataObj.known_allergies || '',
+                        diseases: dataObj.diseases || '',
+                        date: dataObj.submission_date || '',
+                        hasSig1: !!dataObj.signature_guardian1,
+                        hasSig2: !!dataObj.signature_guardian2
+                    };
+                    const msgBuffer = new TextEncoder().encode(JSON.stringify(canonical));
+                    const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+                    const hashArray = Array.from(new Uint8Array(hashBuffer));
+                    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+                } catch (e) {
+                    console.warn("Aviso: No se pudo generar hash SHA-256:", e);
+                    return null;
+                }
+            }
+
+            async function logAuditAccess(action, metadata = {}) {
+                try {
+                    if (typeof db !== 'undefined' && auth.currentUser) {
+                        await db.collection('audit_logs').add({
+                            action: action,
+                            userEmail: auth.currentUser.email || 'anonimo',
+                            userId: auth.currentUser.uid,
+                            timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+                            ...metadata
+                        });
+                    }
+                } catch (err) {
+                    console.warn("Aviso de auditoría:", err.message);
+                }
+            }
 
             // --- Autenticación con Google (Exclusivo Educarex) ---
             // --- Autenticación (Educarex y Administrador) ---
@@ -1177,7 +1271,7 @@
                 userBar.innerHTML = `
                     <div class="flex items-center gap-2">
                         <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                        <span>Sesión iniciada con: <strong>${user.email}</strong></span>
+                        <span>Sesión iniciada con: <strong>${escapeHTML(user.email)}</strong></span>
                     </div>
                     <button id="logout-btn" class="text-xs font-semibold text-red-600 hover:text-red-800 underline ml-auto">
                         Cerrar sesión
@@ -1554,7 +1648,7 @@
                                 ${previewUrl ? `<img src="${previewUrl}" alt="Miniatura" class="w-full h-full object-cover">` : `<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>`}
                             </div>`}
                             <div class="min-w-0">
-                                <p class="text-xs font-semibold text-slate-800 truncate" title="${item.name}">${item.name}</p>
+                                <p class="text-xs font-semibold text-slate-800 truncate" title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</p>
                                 <p class="text-[10px] text-slate-400">${sizeStr || (isPdf ? 'PDF' : 'Imagen')}</p>
                             </div>
                         </div>
@@ -2271,12 +2365,20 @@
                         }
                     }
 
+                    // Metadatos de Integridad Criptográfica y Trazabilidad RGPD
+                    const integrityHash = await computeIntegrityHash(data);
+                    if (integrityHash) data.integrity_hash = integrityHash;
+
                     if (currentEditDocId) {
                         // --- MODO ACTUALIZACIÓN ---
-                        console.log(`Updating data for doc: ${currentEditDocId}`, data);
+                        data.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
+                        data.updatedBy = auth.currentUser ? auth.currentUser.uid : null;
+                        data.updatedByEmail = auth.currentUser ? auth.currentUser.email : null;
+                        console.log(`Updating data for doc: ${currentEditDocId}`);
                         try {
                             await db.collection(dbCollectionPath).doc(currentEditDocId).set(data, { merge: true });
                             console.log("Document successfully updated!");
+                            await logAuditAccess('update_health_record', { studentId: currentEditDocId, studentName: data.student_name });
                             if (updateModal) updateModal.classList.remove('hidden');
                         } catch (error) {
                             console.error("Error updating document: ", error);
@@ -2302,15 +2404,20 @@
                                 return;
                             }
                         } catch (error) {
-                            console.error("Error checking for existing document: ", error);
+                            console.warn("Aviso al comprobar duplicados (evaluado por reglas de seguridad): ", error.message);
                         }
 
-                        // Añadir nuevo documento
+                        // Añadir nuevo documento con metadatos de autoría y consentimiento RGPD
                         data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
-                        console.log("Submitting new data:", data);
+                        data.createdBy = auth.currentUser ? auth.currentUser.uid : null;
+                        data.createdByEmail = auth.currentUser ? auth.currentUser.email : null;
+                        data.rgpd_consent = true;
+                        data.rgpd_consent_timestamp = new Date().toISOString();
+                        console.log("Submitting new data with security metadata");
                         try {
                             const docRef = await dbCollectionRef.add(data);
                             console.log("Document written with ID: ", docRef.id);
+                            await logAuditAccess('create_health_record', { studentId: docRef.id, studentName: data.student_name });
                             if (submissionModal) submissionModal.classList.remove('hidden');
                         } catch (error) {
                             console.error("Error adding document: ", error);
@@ -2486,6 +2593,9 @@
                         const d = docSnap.data();
                         const status = getHealthStatus(d);
 
+                        // Registrar acceso auditable a datos médicos protegidos (RGPD)
+                        await logAuditAccess('view_student_record', { studentId: docId, studentName: d.student_name });
+
                         // Formatear grupo
                         const formattedGroup = groupNameMap[d.group] || (d.group ? d.group.replace(/_/g, ' ').toUpperCase() : 'No asignado');
 
@@ -2515,26 +2625,26 @@
                                 <div class="bg-gradient-to-r from-slate-50 to-indigo-50/40 p-5 rounded-2xl border border-slate-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                                     <div class="flex items-center gap-4">
                                         <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-xl shadow-md">
-                                            ${(d.student_name || 'A').charAt(0).toUpperCase()}
+                                            ${escapeHTML((d.student_name || 'A').charAt(0).toUpperCase())}
                                         </div>
                                         <div>
-                                            <h4 class="text-xl font-bold text-slate-900 leading-tight">${d.student_name || 'Nombre no indicado'}</h4>
+                                            <h4 class="text-xl font-bold text-slate-900 leading-tight">${escapeHTML(d.student_name || 'Nombre no indicado')}</h4>
                                             <div class="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-600">
                                                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-semibold bg-indigo-100 text-indigo-800">
-                                                    ${formattedGroup}
+                                                    ${escapeHTML(formattedGroup)}
                                                 </span>
                                                 <span>•</span>
-                                                <span>Nacimiento: <strong>${formatSpanishDate(d.birth_date)}</strong></span>
+                                                <span>Nacimiento: <strong>${escapeHTML(formatSpanishDate(d.birth_date))}</strong></span>
                                                 <span>•</span>
-                                                <span>Año: ${d.school_year || '2025/2026'}</span>
+                                                <span>Año: ${escapeHTML(d.school_year || '2025/2026')}</span>
                                             </div>
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 shadow-sm">
                                         <span class="status-dot w-3.5 h-3.5" style="background-color: ${status.color};"></span>
                                         <div class="text-xs">
-                                            <p class="font-bold text-slate-800">Estado: ${status.name}</p>
-                                            <p class="text-slate-500 max-w-[200px] truncate" title="${status.reason}">${status.reason}</p>
+                                            <p class="font-bold text-slate-800">Estado: ${escapeHTML(status.name)}</p>
+                                            <p class="text-slate-500 max-w-[200px] truncate" title="${escapeHTML(status.reason)}">${escapeHTML(status.reason)}</p>
                                         </div>
                                     </div>
                                 </div>
@@ -2548,15 +2658,15 @@
                                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Centro Educativo</span>
-                                            <span class="text-sm font-medium text-slate-800">${d.school_name || 'Colegio Madre Matilde'}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(d.school_name || 'Colegio Madre Matilde')}</span>
                                         </div>
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Curso Escolar</span>
-                                            <span class="text-sm font-medium text-slate-800">${d.school_year || '2025/2026'}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(d.school_year || '2025/2026')}</span>
                                         </div>
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Correo Electrónico</span>
-                                            <span class="text-sm font-medium text-slate-800 break-all">${d.email || 'No indicado'}</span>
+                                            <span class="text-sm font-medium text-slate-800 break-all">${escapeHTML(d.email || 'No indicado')}</span>
                                         </div>
                                     </div>
                                 </div>
@@ -2574,10 +2684,10 @@
                                                 <span class="text-xs font-bold text-indigo-800 uppercase tracking-wide">Tutor/a 1</span>
                                                 <span class="text-xs text-slate-500 font-medium">Principal</span>
                                             </div>
-                                            <p class="text-sm font-bold text-slate-900">${d.guardian1_name || 'No especificado'}</p>
+                                            <p class="text-sm font-bold text-slate-900">${escapeHTML(d.guardian1_name || 'No especificado')}</p>
                                             <div class="mt-2 space-y-1 text-xs text-slate-600">
-                                                <p><span class="text-slate-500">Teléfono Móvil:</span> <strong>${d.guardian1_mobile || 'No indicado'}</strong></p>
-                                                <p><span class="text-slate-500">Teléfono Trabajo:</span> ${d.guardian1_work || 'No indicado'}</p>
+                                                <p><span class="text-slate-500">Teléfono Móvil:</span> <strong>${escapeHTML(d.guardian1_mobile || 'No indicado')}</strong></p>
+                                                <p><span class="text-slate-500">Teléfono Trabajo:</span> ${escapeHTML(d.guardian1_work || 'No indicado')}</p>
                                             </div>
                                         </div>
                                         <!-- Tutor 2 -->
@@ -2586,10 +2696,10 @@
                                                 <span class="text-xs font-bold text-indigo-800 uppercase tracking-wide">Tutor/a 2</span>
                                                 <span class="text-xs text-slate-500 font-medium">Secundario</span>
                                             </div>
-                                            <p class="text-sm font-bold text-slate-900">${d.guardian2_name || 'No especificado'}</p>
+                                            <p class="text-sm font-bold text-slate-900">${escapeHTML(d.guardian2_name || 'No especificado')}</p>
                                             <div class="mt-2 space-y-1 text-xs text-slate-600">
-                                                <p><span class="text-slate-500">Teléfono Móvil:</span> <strong>${d.guardian2_mobile || 'No indicado'}</strong></p>
-                                                <p><span class="text-slate-500">Teléfono Trabajo:</span> ${d.guardian2_work || 'No indicado'}</p>
+                                                <p><span class="text-slate-500">Teléfono Móvil:</span> <strong>${escapeHTML(d.guardian2_mobile || 'No indicado')}</strong></p>
+                                                <p><span class="text-slate-500">Teléfono Trabajo:</span> ${escapeHTML(d.guardian2_work || 'No indicado')}</p>
                                             </div>
                                         </div>
                                     </div>
@@ -2604,19 +2714,19 @@
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Enfermedades Diagnosticadas</span>
-                                            <span class="text-sm font-medium text-slate-800">${d.diseases || 'Ninguna'}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(d.diseases || 'Ninguna')}</span>
                                         </div>
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Alergias Conocidas (General)</span>
-                                            <span class="text-sm font-medium text-slate-800">${d.known_allergies || 'Ninguna'}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(d.known_allergies || 'Ninguna')}</span>
                                         </div>
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Tratamiento Habitual</span>
-                                            <span class="text-sm font-medium text-slate-800">${d.usual_treatment || 'Ninguno'}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(d.usual_treatment || 'Ninguno')}</span>
                                         </div>
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Situación de Riesgo Leve</span>
-                                            <span class="text-sm font-medium text-slate-800">${d.risk_situation || 'No reportada'}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(d.risk_situation || 'No reportada')}</span>
                                         </div>
                                     </div>
                                 </div>
@@ -2630,43 +2740,43 @@
                                     <div class="space-y-3">
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Tipos de Alergia Reportados</span>
-                                            <span class="text-sm font-medium text-slate-800">${allergyTypesDisplay}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(allergyTypesDisplay)}</span>
                                         </div>
 
                                         ${d.allergy_pollen_text ? `
                                         <div class="p-3 bg-amber-50/60 rounded-xl border border-amber-200">
                                             <span class="text-xs font-semibold text-amber-800 block">Detalle Alergia a Pólenes</span>
-                                            <span class="text-sm text-slate-800">${d.allergy_pollen_text}</span>
+                                            <span class="text-sm text-slate-800">${escapeHTML(d.allergy_pollen_text)}</span>
                                         </div>` : ''}
 
                                         ${d.allergy_food_text ? `
                                         <div class="p-3 bg-amber-50/60 rounded-xl border border-amber-200">
                                             <span class="text-xs font-semibold text-amber-800 block">Detalle Alergia a Alimentos</span>
-                                            <span class="text-sm text-slate-800">${d.allergy_food_text}</span>
+                                            <span class="text-sm text-slate-800">${escapeHTML(d.allergy_food_text)}</span>
                                         </div>` : ''}
 
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">¿Alergia a Medicamentos?</span>
-                                            <span class="text-sm font-medium text-slate-800">${formatBooleanSpanish(d.allergy_meds_text)} ${d.allergy_medication_text ? `(${d.allergy_medication_text})` : ''}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(formatBooleanSpanish(d.allergy_meds_text))} ${d.allergy_medication_text ? `(${escapeHTML(d.allergy_medication_text)})` : ''}</span>
                                         </div>
 
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Síntomas Habituales de Alergia</span>
-                                            <span class="text-sm font-medium text-slate-800">${symptomsDisplay} ${d.allergy_symptoms_other_text ? ` - ${d.allergy_symptoms_other_text}` : ''}</span>
+                                            <span class="text-sm font-medium text-slate-800">${escapeHTML(symptomsDisplay)} ${d.allergy_symptoms_other_text ? ` - ${escapeHTML(d.allergy_symptoms_other_text)}` : ''}</span>
                                         </div>
 
                                         <!-- Psicológico y Cuidados especiales -->
                                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                             <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                                 <span class="text-xs font-semibold text-slate-500 block">¿Tratamiento Psicológico/Psiquiátrico?</span>
-                                                <span class="text-sm font-medium text-slate-800">${formatBooleanSpanish(d.psych_treatment)}</span>
-                                                ${d.psych_problem ? `<p class="text-xs text-slate-600 mt-1"><strong>Problema:</strong> ${d.psych_problem}</p>` : ''}
-                                                ${d.psych_treatment_details ? `<p class="text-xs text-slate-600"><strong>Detalle:</strong> ${d.psych_treatment_details}</p>` : ''}
+                                                <span class="text-sm font-medium text-slate-800">${escapeHTML(formatBooleanSpanish(d.psych_treatment))}</span>
+                                                ${d.psych_problem ? `<p class="text-xs text-slate-600 mt-1"><strong>Problema:</strong> ${escapeHTML(d.psych_problem)}</p>` : ''}
+                                                ${d.psych_treatment_details ? `<p class="text-xs text-slate-600"><strong>Detalle:</strong> ${escapeHTML(d.psych_treatment_details)}</p>` : ''}
                                             </div>
                                             <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                                 <span class="text-xs font-semibold text-slate-500 block">¿Necesita Cuidados Especiales?</span>
-                                                <span class="text-sm font-medium text-slate-800">${formatBooleanSpanish(d.special_care)}</span>
-                                                ${d.special_care_text ? `<p class="text-xs text-slate-600 mt-1"><strong>Detalle:</strong> ${d.special_care_text}</p>` : ''}
+                                                <span class="text-sm font-medium text-slate-800">${escapeHTML(formatBooleanSpanish(d.special_care))}</span>
+                                                ${d.special_care_text ? `<p class="text-xs text-slate-600 mt-1"><strong>Detalle:</strong> ${escapeHTML(d.special_care_text)}</p>` : ''}
                                             </div>
                                         </div>
                                     </div>
@@ -2681,15 +2791,15 @@
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
                                             <span class="text-xs font-semibold text-slate-500 block">Protocolo de Aviso Urgente</span>
-                                            <p class="text-xs text-slate-700">• Avisar a Urgencias 112: <strong>${formatBooleanSpanish(d.notify_emergency)}</strong></p>
-                                            <p class="text-xs text-slate-700">• Avisar a Tutores: <strong>${formatBooleanSpanish(d.notify_parents)}</strong></p>
+                                            <p class="text-xs text-slate-700">• Avisar a Urgencias 112: <strong>${escapeHTML(formatBooleanSpanish(d.notify_emergency))}</strong></p>
+                                            <p class="text-xs text-slate-700">• Avisar a Tutores: <strong>${escapeHTML(formatBooleanSpanish(d.notify_parents))}</strong></p>
                                         </div>
                                         <div class="p-3 ${isAuthorized ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'} rounded-xl border">
                                             <span class="text-xs font-bold ${isAuthorized ? 'text-emerald-800' : 'text-rose-800'} block">Autorización de Administración de Medicación</span>
                                             <span class="text-sm font-bold ${isAuthorized ? 'text-emerald-700' : 'text-rose-700'}">
                                                 ${isAuthorized ? '✓ AUTORIZADO' : '✕ NO AUTORIZADO'}
                                             </span>
-                                            <p class="text-[11px] text-slate-500 mt-1">Cumplimentado el ${formatSpanishDate(d.submission_date)}</p>
+                                            <p class="text-[11px] text-slate-500 mt-1">Cumplimentado el ${escapeHTML(formatSpanishDate(d.submission_date))}</p>
                                         </div>
                                     </div>
                                 </div>
@@ -2705,12 +2815,12 @@
                                         ${d.observations ? `
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Observaciones de la Familia</span>
-                                            <p class="text-sm text-slate-700 whitespace-pre-wrap">${d.observations}</p>
+                                            <p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHTML(d.observations)}</p>
                                         </div>` : ''}
                                         ${d.recommendations ? `
                                         <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
                                             <span class="text-xs font-semibold text-slate-500 block">Recomendaciones del Centro / Médicas</span>
-                                            <p class="text-sm text-slate-700 whitespace-pre-wrap">${d.recommendations}</p>
+                                            <p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHTML(d.recommendations)}</p>
                                         </div>` : ''}
                                     </div>
                                 </div>` : ''}
@@ -2738,11 +2848,11 @@
                                                         ${fileSource ? `<img src="${fileSource}" alt="Miniatura" class="w-full h-full object-cover">` : `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>`}
                                                     </div>`}
                                                     <div class="min-w-0">
-                                                        <p class="text-xs font-semibold text-slate-800 truncate" title="${rep.name || 'Informe médico'}">${rep.name || 'Informe médico'}</p>
+                                                        <p class="text-xs font-semibold text-slate-800 truncate" title="${escapeHTML(rep.name || 'Informe médico')}">${escapeHTML(rep.name || 'Informe médico')}</p>
                                                         <p class="text-[11px] text-slate-400">${sizeStr || (isPdf ? 'Documento PDF' : 'Imagen')}</p>
                                                     </div>
                                                 </div>
-                                                <a href="${fileSource}" target="_blank" download="${rep.name || 'informe'}"
+                                                <a href="${fileSource}" target="_blank" download="${escapeHTML(rep.name || 'informe')}"
                                                     class="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:border-indigo-500 text-indigo-600 hover:text-indigo-800 text-xs font-medium rounded-lg shadow-sm transition-colors shrink-0">
                                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
                                                     <span>Ver</span>
@@ -2767,7 +2877,7 @@
                                             <div>
                                                 <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-200">
                                                     <span class="text-xs font-bold text-slate-800">Padre / Tutor 1</span>
-                                                    <span class="text-xs text-indigo-600 font-semibold truncate max-w-[150px]">${d.guardian1_name || 'Tutor 1'}</span>
+                                                    <span class="text-xs text-indigo-600 font-semibold truncate max-w-[150px]">${escapeHTML(d.guardian1_name || 'Tutor 1')}</span>
                                                 </div>
                                                 <div class="h-28 bg-white border border-slate-200 rounded-lg flex items-center justify-center overflow-hidden p-2">
                                                     ${d.signature_guardian1 ? `
@@ -2790,7 +2900,7 @@
                                             <div>
                                                 <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-200">
                                                     <span class="text-xs font-bold text-slate-800">Madre / Tutora 2</span>
-                                                    <span class="text-xs text-indigo-600 font-semibold truncate max-w-[150px]">${d.guardian2_name || 'Tutora 2'}</span>
+                                                    <span class="text-xs text-indigo-600 font-semibold truncate max-w-[150px]">${escapeHTML(d.guardian2_name || 'Tutora 2')}</span>
                                                 </div>
                                                 <div class="h-28 bg-white border border-slate-200 rounded-lg flex items-center justify-center overflow-hidden p-2">
                                                     ${d.signature_guardian2 ? `
@@ -2807,6 +2917,23 @@
                                                 </span>
                                             </div>
                                         </div>
+                                    </div>
+                                </div>
+
+                                <!-- SECCIÓN 9: Integridad Criptográfica y Garantías RGPD -->
+                                <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
+                                    <div class="flex items-center justify-between pb-2 border-b border-slate-200">
+                                        <span class="font-bold text-slate-800 flex items-center gap-1.5">
+                                            <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                                            Garantía de Integridad y Trazabilidad (RGPD / eIDAS)
+                                        </span>
+                                        <span class="text-[11px] text-emerald-700 bg-emerald-100 font-semibold px-2 py-0.5 rounded-full">
+                                            ${d.rgpd_consent ? 'Consentimiento RGPD Otorgado' : 'Conformidad Registrada'}
+                                        </span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                        <span>Huella digital SHA-256: <code class="font-mono text-indigo-700 bg-white px-1.5 py-0.5 rounded border border-slate-200 text-[10px]">${escapeHTML(d.integrity_hash || 'Generada en registro')}</code></span>
+                                        <span>Fecha: ${escapeHTML(formatSpanishDate(d.submission_date))}</span>
                                     </div>
                                 </div>
 
@@ -2959,7 +3086,7 @@
              */
             function formatDataForExcel(docSnap) {
                 const data = docSnap.data();
-                const formattedData = { 'Estado': getHealthStatus(data).name }; // Empezar con el Estado
+                const formattedData = { 'Estado': sanitizeExcelValue(getHealthStatus(data).name) }; // Empezar con el Estado
                 for (const key in translations) {
                     let value = data[key] || '';
                     if (key === 'medical_reports' && Array.isArray(value)) {
@@ -2975,7 +3102,7 @@
                     else if (value === 'yes') value = 'Sí';
                     else if (value === 'no') value = 'No';
                     const translatedKey = translations[key];
-                    formattedData[translatedKey] = value;
+                    formattedData[translatedKey] = sanitizeExcelValue(value);
                 }
                 return formattedData;
             }
@@ -3080,6 +3207,7 @@
                     const safeName = (data.student_name || 'Alumno').replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]/g, '_');
                     const sheetTitle = safeName.substring(0, 30);
                     generateAndDownloadExcel({ [sheetTitle]: [formatted] }, `FichaSalud_${safeName}.xlsx`);
+                    await logAuditAccess('export_student_excel', { studentId: docId, studentName: data.student_name });
                 } catch (error) {
                     console.error("Error al exportar ficha individual a Excel:", error);
                     alert("Error al exportar ficha a Excel.");
@@ -3165,19 +3293,19 @@
 
                     row.innerHTML = `
                         <td class="w-12 px-3 py-2.5 whitespace-nowrap text-center">
-                            <span class="status-dot inline-block cursor-help" style="background-color: ${status.color};" title="${status.reason}"></span>
+                            <span class="status-dot inline-block cursor-help" style="background-color: ${escapeHTML(status.color)};" title="${escapeHTML(status.reason || '')}"></span>
                         </td>
                         <td class="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">
-                            <span>${data.student_name || ''}</span>
+                            <span>${escapeHTML(data.student_name || '')}</span>
                             ${(data.medical_reports && data.medical_reports.length > 0) ? `
                             <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 ml-1.5 align-middle cursor-help" title="${data.medical_reports.length} informe(s) médico(s) adjunto(s)">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>
                                 <span>${data.medical_reports.length}</span>
                             </span>` : ''}
                         </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap text-slate-600 text-xs sm:text-sm">${data.birth_date || ''}</td>
-                        <td class="px-3 py-2.5 whitespace-nowrap text-slate-600 text-xs sm:text-sm capitalize">${data.group ? data.group.replace(/_/g, ' ') : ''}</td>
-                        <td class="px-3 py-2.5 whitespace-nowrap text-slate-500 text-xs">${data.submission_date || ''}</td>
+                        <td class="px-3 py-2.5 whitespace-nowrap text-slate-600 text-xs sm:text-sm">${escapeHTML(data.birth_date || '')}</td>
+                        <td class="px-3 py-2.5 whitespace-nowrap text-slate-600 text-xs sm:text-sm capitalize">${escapeHTML(data.group ? data.group.replace(/_/g, ' ') : '')}</td>
+                        <td class="px-3 py-2.5 whitespace-nowrap text-slate-500 text-xs">${escapeHTML(data.submission_date || '')}</td>
                         <td class="px-3 py-2.5 whitespace-nowrap text-right font-medium">
                             <div class="inline-flex items-center justify-end space-x-1">
                                 <button class="text-indigo-600 hover:text-indigo-900 view-btn p-1.5 rounded-lg hover:bg-indigo-100/60 transition-colors" title="Ver Expediente Completo">
@@ -3329,6 +3457,7 @@
 
                         const schoolName = schoolNameInput.value.replace(/ /g, '_');
                         generateAndDownloadExcel(sheets, `FichasSalud_${schoolName}_TodosLosCursos_${schoolYearInput.value.replace('/', '-')}.xlsx`);
+                        await logAuditAccess('export_all_excel', { count: querySnapshot.size });
                     } catch (error) {
                         console.error("Error exporting all data: ", error);
                         if (detailsModalBody) detailsModalBody.innerHTML = `<p class="text-center text-red-600">Error al exportar todos los datos: ${error.message}</p>`;
@@ -3350,7 +3479,9 @@
                         const activeButton = groupFilterButtons.querySelector('.active');
                         const sheetName = activeButton ? activeButton.textContent : 'VistaActual';
                         const schoolName = schoolNameInput.value.replace(/ /g, '_');
-                        generateAndDownloadExcel({ [sheetName]: docsData.filter(d => d) }, `FichasSalud_${schoolName}_${sheetName.replace(/ /g, '_')}.xlsx`);
+                        const validData = docsData.filter(d => d);
+                        generateAndDownloadExcel({ [sheetName]: validData }, `FichasSalud_${schoolName}_${sheetName.replace(/ /g, '_')}.xlsx`);
+                        await logAuditAccess('export_view_excel', { count: validData.length, filter: sheetName });
                     } catch (error) {
                         console.error("Error exporting view data: ", error);
                         if (detailsModalBody) detailsModalBody.innerHTML = `<p class="text-center text-red-600">Error al exportar la vista actual: ${error.message}</p>`;

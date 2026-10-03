@@ -1,0 +1,24 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    match /informes_medicos/{fileName} {
+      // Subida permitida si el usuario está autenticado, el archivo no supera 5MB y es PDF o imagen
+      allow write: if isSignedIn() && 
+                      request.resource.size < 5 * 1024 * 1024 &&
+                      (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      
+      // Lectura permitida exclusivamente a usuarios autenticados
+      allow read: if isSignedIn();
+    }
+
+    // Denegar todo lo demás por defecto
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

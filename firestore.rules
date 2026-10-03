@@ -3,7 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     
     // ============================================
-    // HELPER FUNCTIONS
+    // FUNCIONES AUXILIARES DE SEGURIDAD
     // ============================================
     
     function isSignedIn() {
@@ -12,6 +12,7 @@ service cloud.firestore {
     
     function isAdmin() {
       return isSignedIn() && (
+        request.auth.token.admin == true ||
         request.auth.token.email == 'orestesgv@gmail.com' ||
         exists(/databases/$(database)/documents/admin_users/$(request.auth.uid))
       );
@@ -27,18 +28,18 @@ service cloud.firestore {
     }
     
     // ============================================
-    // DENEGAR TODO POR DEFECTO
+    // DENEGAR TODO POR DEFECTO (Principio de Menor Privilegio)
     // ============================================
     match /{document=**} {
       allow read, write: if false;
     }
     
     // ============================================
-    // COLECCIÓN DE ADMINS - Legible por todos
+    // COLECCIÓN DE ADMINISTRADORES - Protegida
     // ============================================
     match /admin_users/{userId} {
-      allow read: if true;  // Cualquiera puede leer para verificar
-      allow write: if false;  // Solo desde Console
+      allow read: if isAdmin();
+      allow write: if false;  // Solo gestión desde consola de administración o superadmin
     }
 
     // ============================================
@@ -46,25 +47,34 @@ service cloud.firestore {
     // ============================================
     match /app_settings/{documentId} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // ============================================
+    // REGISTRO DE AUDITORÍA Y TRAZABILIDAD (RGPD)
+    // ============================================
+    match /audit_logs/{logId} {
+      allow create: if isSignedIn();
+      allow read, update, delete: if isAdmin();
     }
     
     // ============================================
-    // FICHAS DE SALUD
+    // FICHAS DE SALUD DE MENORES (Datos de Salud - Art. 9 RGPD)
     // ============================================
     match /artifacts/{appId}/public/data/health_questionnaires/{documentId} {
       
-      // LECTURA: Solo admins O el creador del documento
+      // LECTURA: Solo administradores autorizados O el progenitor/tutor que creó la ficha
       allow read: if isAdmin() || 
                      (isSignedIn() && resource.data.createdBy == request.auth.uid);
       
-      // CREACIÓN: Cualquier usuario autenticado
+      // CREACIÓN: Usuario autenticado que aporta datos válidos
       allow create: if isSignedIn() && isValidHealthData();
       
-      // ACTUALIZACIÓN: Solo admins
-      allow update: if isAdmin();
+      // ACTUALIZACIÓN: Administradores o el creador del registro
+      allow update: if isAdmin() ||
+                       (isSignedIn() && resource.data.createdBy == request.auth.uid);
       
-      // ELIMINACIÓN: Solo admins
+      // ELIMINACIÓN: Solo administradores autorizados
       allow delete: if isAdmin();
     }
   }
